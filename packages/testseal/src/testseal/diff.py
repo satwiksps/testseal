@@ -210,6 +210,13 @@ def _git_header_paths(raw: str) -> tuple[str | None, str | None] | None:
     if not raw.startswith(prefix):
         return None
     remainder = raw[len(prefix) :].lstrip()
+    # Empty files and mode-only changes have no ---/+++ headers. Git leaves
+    # spaces unquoted, so only split a repeated path at its exact midpoint.
+    if remainder.startswith("a/"):
+        middle = len(remainder) // 2
+        path = remainder[2:middle]
+        if path and remainder[middle:] == f" b/{path}":
+            return path, path
     tokens: list[str] = []
     for _ in range(2):
         if not remainder:
