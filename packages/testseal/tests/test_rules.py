@@ -157,6 +157,20 @@ def test_ts002_detects_changed_skip_condition() -> None:
     assert ids(result).count("TS002") == 1
 
 
+def test_ts002_compares_all_skipif_conditions_but_ignores_reasons() -> None:
+    old = (
+        "from pytest import mark as m\n"
+        "@m.skipif(windows, offline, reason='network')\n"
+        "def test_send(): pass\n"
+    )
+    [finding] = audit(old, old.replace("offline", "True")).findings
+    assert (finding.rule_id, finding.line) == ("TS002", 2)
+    assert finding.evidence == "m.skipif(windows, True, reason='network')"
+    assert audit(old, old.replace("network", "offline mode")).findings == []
+    marker = "@unittest.skipIf(windows, 'old')\ndef test_send(): pass\n"
+    assert audit(marker, marker.replace("old", "new")).findings == []
+
+
 def test_ts002_detects_marker_moved_to_another_test() -> None:
     old = """@pytest.mark.skip(reason='broken')
 def test_one():

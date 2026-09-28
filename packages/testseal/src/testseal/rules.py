@@ -781,7 +781,7 @@ class _InventoryVisitor(ast.NodeVisitor):
         if not isinstance(node, ast.Call):
             return name
         relevant: list[str] = []
-        if name in {"pytest.mark.skipif", "unittest.skipIf", "unittest.skipUnless"}:
+        if name in {"unittest.skipIf", "unittest.skipUnless"}:
             if node.args:
                 relevant.append(_stable_dump(node.args[0]))
             relevant.extend(
@@ -789,7 +789,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                 for keyword in node.keywords
                 if keyword.arg not in {"reason"}
             )
-        elif name == "pytest.mark.xfail":
+        elif name in {"pytest.mark.skipif", "pytest.mark.xfail", "pytest.importorskip"}:
             relevant.extend(_stable_dump(argument) for argument in node.args)
             relevant.extend(
                 f"{keyword.arg}={_stable_dump(keyword.value)}"
@@ -797,13 +797,6 @@ class _InventoryVisitor(ast.NodeVisitor):
                 if keyword.arg != "reason"
             )
         elif name == "pytest.mark.skip":
-            relevant.extend(
-                f"{keyword.arg}={_stable_dump(keyword.value)}"
-                for keyword in node.keywords
-                if keyword.arg != "reason"
-            )
-        elif name == "pytest.importorskip":
-            relevant.extend(_stable_dump(argument) for argument in node.args)
             relevant.extend(
                 f"{keyword.arg}={_stable_dump(keyword.value)}"
                 for keyword in node.keywords
