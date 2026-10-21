@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import operator
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
@@ -128,6 +129,16 @@ def _tolerance_weakened(
     return after < before if negated else after > before
 
 
+_LITERAL_COMPARISONS = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+}
+
+
 def _is_obviously_true(node: ast.AST) -> bool:
     """Return true only for small, syntactically evident tautologies.
 
@@ -146,19 +157,25 @@ def _is_obviously_true(node: ast.AST) -> bool:
             _is_obviously_true(value) for value in node.values
         )
     if isinstance(node, ast.Compare) and len(node.ops) == len(node.comparators) == 1:
+        right_node = node.comparators[0]
+        # literal_eval cannot evaluate comparisons. Only operate on constants
+        # from the parser, never on names or calls from the scanned source.
+        compare = _LITERAL_COMPARISONS.get(type(node.ops[0]))
+        if (
+            compare is not None
+            and isinstance(node.left, ast.Constant)
+            and isinstance(right_node, ast.Constant)
+        ):
+            try:
+                return compare(node.left.value, right_node.value)
+            except TypeError:
+                return False
         left = _stable_dump(node.left)
-        right = _stable_dump(node.comparators[0])
+        right = _stable_dump(right_node)
         if left == right and isinstance(
             node.ops[0], (ast.Eq, ast.Is, ast.LtE, ast.GtE)
         ):
             return True
-        if isinstance(node.left, ast.Constant) and isinstance(
-            node.comparators[0], ast.Constant
-        ):
-            try:
-                return bool(ast.literal_eval(node))
-            except (ValueError, TypeError):
-                return False
     return False
 
 

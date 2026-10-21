@@ -67,6 +67,18 @@ def test_tautology_before_unconditional_reraise_does_not_hide_validation() -> No
     assert result.findings == []
 
 
+@pytest.mark.parametrize(
+    "expression", ["assert 1 < 2", "self.assertNotEqual('a', 'b')", "assert 2 >= 1"]
+)
+def test_true_literal_comparisons_do_not_validate_a_handler(expression: str) -> None:
+    old = "def test_value(self):\n    call()\n"
+    handler = "def test_value(self):\n    try:\n        call()\n    except Exception:\n"
+    assert [
+        f.rule_id for f in audit(old, handler + f"        {expression}\n").findings
+    ] == ["TS005"]
+    assert audit(old, handler + "        assert 1 > 2\n").findings == []
+
+
 @pytest.mark.parametrize("side", ["old", "new"])
 def test_deep_expression_becomes_a_parse_warning_instead_of_crashing(side: str) -> None:
     deep_source = "def test_value():\n    assert " + " + ".join(["value"] * 2000) + "\n"
