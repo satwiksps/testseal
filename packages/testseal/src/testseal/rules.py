@@ -612,26 +612,24 @@ def _pytest_context_assertion_info(node: ast.Call, name: str) -> _AssertionInfo:
     )
 
 
-def _tolerance_anchor(node: ast.Call, parameter: str) -> str:
-    name = _call_name(node.func)
-    arguments: list[str] = []
-    for index, argument in enumerate(node.args):
-        if (
-            parameter == "places"
-            and name.endswith(("assertAlmostEqual", "assertNotAlmostEqual"))
-            and index == 2
-        ):
-            arguments.append("<tolerance>")
-        else:
-            arguments.append(_stable_dump(argument))
-    keywords = [
-        (
-            f"{keyword.arg}="
-            f"{'<tolerance>' if keyword.arg == parameter else _stable_dump(keyword.value)}"
-        )
-        for keyword in node.keywords
+def _tolerance_anchor(node: ast.Call) -> str:
+    """Match calls by their non-tolerance arguments, even if several limits change."""
+
+    almost_equal = _call_name(node.func).endswith(
+        ("assertAlmostEqual", "assertNotAlmostEqual")
+    )
+    arguments = [
+        _stable_dump(argument)
+        for index, argument in enumerate(node.args)
+        if not (almost_equal and index == 2)
     ]
-    return f"{name}|{'|'.join(arguments)}|{'|'.join(keywords)}"
+    keywords = sorted(
+        _stable_dump(keyword)
+        for keyword in node.keywords
+        if keyword.arg not in _TOLERANCE_KEYS
+        and not (almost_equal and keyword.arg == "places")
+    )
+    return "|".join(arguments + keywords)
 
 
 def _mock_target(node: ast.Call) -> str | None:
@@ -937,7 +935,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                             node.lineno,
                             node.col_offset + 1,
                             _render(node),
-                            _tolerance_anchor(node, keyword.arg),
+                            _tolerance_anchor(node),
                         )
                     )
             elif keyword.arg == "places" and name.endswith(
@@ -954,7 +952,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                             node.lineno,
                             node.col_offset + 1,
                             _render(node),
-                            _tolerance_anchor(node, "places"),
+                            _tolerance_anchor(node),
                         )
                     )
         if (
@@ -974,7 +972,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                         node.lineno,
                         node.col_offset + 1,
                         _render(node),
-                        _tolerance_anchor(node, "places"),
+                        _tolerance_anchor(node),
                     )
                 )
 
@@ -1425,36 +1423,31 @@ class RuleEngine:
     def _tolerance_changes(
         self, change: ChangedFile, old: Inventory, new: Inventory
     ) -> list[Finding]:
-        old_groups: dict[tuple[str, str, str], list[ToleranceRecord]] = defaultdict(
-            list
-        )
-        new_groups: dict[tuple[str, str, str], list[ToleranceRecord]] = defaultdict(
-            list
-        )
-        for record in old.tolerances:
-            old_groups[(record.scope, record.call, record.parameter)].append(record)
-        for record in new.tolerances:
-            new_groups[(record.scope, record.call, record.parameter)].append(record)
+        def group(records: list[ToleranceRecord]):
+            groups: dict[tuple[str, str, str, str], list[ToleranceRecord]] = (
+                defaultdict(list)
+            )
+            for record in records:
+                key = (record.scope, record.call, record.parameter, record.anchor)
+                groups[key].append(record)
+            return groups
 
+        old_groups = group(old.tolerances)
+        new_groups = group(new.tolerances)
         findings: list[Finding] = []
         for key in sorted(set(old_groups) & set(new_groups)):
             before_records = sorted(old_groups[key], key=lambda item: item.line)
             after_records = sorted(new_groups[key], key=lambda item: item.line)
 
-            # First remove tolerances that survived on context lines.  Pairing by
-            # ordinal position alone lets an inserted assertion shift every
-            # subsequent comparison and can both invent and hide widenings.
+            # Cancel unchanged values first, including calls moved within the scope.
             remaining_before = list(before_records)
             remaining_after: list[ToleranceRecord] = []
             for after in after_records:
-                if change.lines and change.is_new_line_changed(after.line):
-                    remaining_after.append(after)
-                    continue
                 match = next(
                     (
                         before
                         for before in remaining_before
-                        if before.anchor == after.anchor and before.value == after.value
+                        if before.value == after.value
                     ),
                     None,
                 )
@@ -1463,20 +1456,15 @@ class RuleEngine:
                 else:
                     remaining_after.append(after)
 
-            available_after = list(remaining_after)
             for before in remaining_before:
-                if not available_after:
+                if not remaining_after:
                     break
                 mapped_line = change.new_line_for_old(before.line)
-                same_anchor = [
-                    after for after in available_after if after.anchor == before.anchor
-                ]
-                candidates = same_anchor or available_after
                 after = min(
-                    candidates,
+                    remaining_after,
                     key=lambda item: abs(item.line - mapped_line),
                 )
-                available_after.remove(after)
+                remaining_after.remove(after)
                 negated = after.call.rsplit(".", 1)[-1] == "assertNotAlmostEqual"
                 widened = _tolerance_weakened(
                     before.value, after.value, after.parameter, negated=negated
@@ -1786,7 +1774,8 @@ def coedit_findings(files: Sequence[ChangedFile], config: Config) -> list[Findin
 def deduplicate(findings: Iterable[Finding]) -> list[Finding]:
     unique: dict[tuple[str, str, int, str | None], Finding] = {}
     for finding in findings:
-        key = (finding.rule_id, finding.path, finding.line, finding.evidence)
+        # Distinct changes such as rel and abs can share a line and evidence.
+        key = (finding.rule_id, finding.path, finding.line, finding.fingerprint)
         unique.setdefault(key, finding)
     return sorted(
         unique.values(),
