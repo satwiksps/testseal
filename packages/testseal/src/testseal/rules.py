@@ -1504,8 +1504,8 @@ class RuleEngine:
         findings: list[Finding] = []
         occurrences: Counter[tuple[str, str, str, str]] = Counter()
         candidates = change.added_lines
-        if snapshot_file and candidates:
-            candidates = candidates[:1]
+        if snapshot_file:
+            candidates = (candidates or change.deleted_lines)[:1]
         else:
             candidates = [line for line in candidates if pattern.search(line.content)]
         for line in candidates:
@@ -1522,13 +1522,15 @@ class RuleEngine:
             finding = self._finding(
                 "TS006",
                 change,
-                line=line.new_line or 1,
+                line=line.new_line or change.new_line_for_old(line.old_line or 1),
                 message=(
-                    "A snapshot artifact was regenerated"
+                    "Snapshot content was removed"
+                    if line.kind == "-"
+                    else "A snapshot artifact was regenerated"
                     if snapshot_file
                     else "Snapshot update/acceptance behavior was enabled"
                 ),
-                evidence=evidence,
+                evidence=evidence or None,
                 fingerprint_context=(
                     f"snapshot\0{before_context}\0{after_context}\0{occurrence}"
                 ),
