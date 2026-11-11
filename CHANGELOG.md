@@ -6,6 +6,16 @@ is omitted unless it changes installation or runtime behavior.
 
 ## [Unreleased]
 
+### Fixed
+
+- Handle empty files and mode-only Git changes when paths contain spaces.
+- Detect changes to any positional `pytest.mark.skipif` condition and recognize
+  always-true literal comparisons in assertions and exception handlers.
+- Keep unrelated calls separate when comparing tolerances. Report each widened
+  parameter when a single call relaxes more than one limit.
+- Report snapshot deletions and omit blank evidence so the GitHub Action can
+  read reports for snapshots that start with an empty line.
+
 ## [1.0.1] - 2026-09-05
 
 ### Fixed
