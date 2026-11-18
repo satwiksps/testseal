@@ -14,13 +14,13 @@ updates:
         dependency-type: development
 
   - package-ecosystem: npm
-    directory: /packages/action
+    directories: ["/packages/action", "/site"]
     schedule:
       interval: weekly
       day: monday
       time: "04:30"
       timezone: Etc/UTC
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 10
     labels: ["dependencies", "typescript"]
     ignore:
       - dependency-name: "@actions/core"
@@ -31,31 +31,15 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: eslint
         update-types: ["version-update:semver-major"]
-      - dependency-name: "@types/node"
-        update-types: ["version-update:semver-major"]
-    groups:
-      action-development:
-        dependency-type: development
-
-  - package-ecosystem: npm
-    directory: /site
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:45"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 5
-    labels: ["dependencies", "website"]
-    ignore:
-      - dependency-name: typescript
-        update-types: ["version-update:semver-major"]
-      - dependency-name: eslint
-        update-types: ["version-update:semver-major"]
       - dependency-name: "@eslint/js"
         update-types: ["version-update:semver-major"]
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
+      # Both lockfiles are audited on every PR, including security updates.
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
       react:
         patterns:
           - react
@@ -66,7 +50,7 @@ updates:
         patterns:
           - next
           - "@next/*"
-      site-development:
+      npm-development:
         dependency-type: development
 
   - package-ecosystem: github-actions
