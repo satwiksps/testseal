@@ -1,7 +1,7 @@
 - id: testseal
   name: TestSeal test-integrity scan
   description: Detect deterministic test-weakening signals in the staged Python diff.
-  entry: testseal scan --staged
+  entry: python -I -m testseal scan --staged
   language: python
   pass_filenames: false
   require_serial: true

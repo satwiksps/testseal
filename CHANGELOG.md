@@ -15,6 +15,8 @@ is omitted unless it changes installation or runtime behavior.
   parameter when a single call relaxes more than one limit.
 - Report snapshot deletions and omit blank evidence so the GitHub Action can
   read reports for snapshots that start with an empty line.
+- Run the pre-commit hook through its isolated Python interpreter on systems
+  that block generated console launchers.
 
 ## [1.0.1] - 2026-09-05
 
