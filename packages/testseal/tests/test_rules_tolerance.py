@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import difflib
 import unittest
 
 import pytest
 from testseal import Auditor, audit_diff
-from testseal.diff import changes_from_sources
+from testseal.diff import changes_from_sources, make_unified_diff
 
 
 @pytest.mark.parametrize("patch_only", [False, True])
@@ -32,14 +31,7 @@ def test_not_almost_equal_reports_only_relaxed_comparisons(
     def scan(old_source: str, new_source: str):
         if patch_only:
             return audit_diff(
-                "".join(
-                    difflib.unified_diff(
-                        old_source.splitlines(keepends=True),
-                        new_source.splitlines(keepends=True),
-                        fromfile="a/tests/test_value.py",
-                        tofile="b/tests/test_value.py",
-                    )
-                )
+                make_unified_diff("tests/test_value.py", old_source, new_source)
             )
         return Auditor().audit(
             [changes_from_sources("tests/test_value.py", old_source, new_source)]
@@ -63,3 +55,24 @@ def test_not_almost_equal_positional_places_can_be_weakened() -> None:
         ]
     )
     assert [finding.rule_id for finding in result.findings] == ["TS004"]
+
+
+def test_unrelated_tolerance_calls_are_not_paired() -> None:
+    old = "def test_value():\n    assert math.isclose(a, b, rel_tol=0.01)\n"
+    new = "def test_value():\n    assert math.isclose(c, d, rel_tol=0.2)\n"
+    result = Auditor().audit([changes_from_sources("tests/test_value.py", old, new)])
+    assert [finding.rule_id for finding in result.findings] == ["TS001"]
+
+
+@pytest.mark.parametrize("patch_only", [False, True])
+def test_both_widened_tolerances_in_one_call_are_reported(patch_only: bool) -> None:
+    old = "def test_value():\n    assert x == pytest.approx(1, abs=0.1, rel=0.2)\n"
+    new = old.replace("abs=0.1, rel=0.2", "abs=0.3, rel=0.4")
+    path = "tests/test_value.py"
+    if patch_only:
+        result = audit_diff(make_unified_diff(path, old, new))
+    else:
+        result = Auditor().audit([changes_from_sources(path, old, new)])
+    assert [item.rule_id for item in result.findings] == ["TS004", "TS004"]
+    assert {item.message.split()[0] for item in result.findings} == {"abs", "rel"}
+    assert len({item.fingerprint for item in result.findings}) == 2

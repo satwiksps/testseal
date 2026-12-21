@@ -42,6 +42,7 @@ For Action changes:
 ```bash
 cd packages/action
 npm ci
+npm audit --audit-level=high
 npm run verify
 ```
 
@@ -59,8 +60,13 @@ For website changes:
 ```bash
 cd site
 npm ci
+npm audit --audit-level=high
 npm run verify
 ```
+
+CI and release builds audit both npm lockfiles. When a dependency is shared,
+check both directories and include both fixes in the same PR. Rebuild the
+Action bundle if its runtime dependencies change.
 
 For documentation changes:
 

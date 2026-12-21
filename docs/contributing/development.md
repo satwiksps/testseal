@@ -72,6 +72,7 @@ Node.js 24 or newer is required:
 ```bash
 cd packages/action
 npm ci
+npm audit --audit-level=high
 npm run verify
 ```
 
@@ -86,6 +87,7 @@ Do not edit files in `dist` directly.
 ```bash
 cd site
 npm ci
+npm audit --audit-level=high
 npm run verify
 ```
 

@@ -157,6 +157,20 @@ def test_ts002_detects_changed_skip_condition() -> None:
     assert ids(result).count("TS002") == 1
 
 
+def test_ts002_compares_all_skipif_conditions_but_ignores_reasons() -> None:
+    old = (
+        "from pytest import mark as m\n"
+        "@m.skipif(windows, offline, reason='network')\n"
+        "def test_send(): pass\n"
+    )
+    [finding] = audit(old, old.replace("offline", "True")).findings
+    assert (finding.rule_id, finding.line) == ("TS002", 2)
+    assert finding.evidence == "m.skipif(windows, True, reason='network')"
+    assert audit(old, old.replace("network", "offline mode")).findings == []
+    marker = "@unittest.skipIf(windows, 'old')\ndef test_send(): pass\n"
+    assert audit(marker, marker.replace("old", "new")).findings == []
+
+
 def test_ts002_detects_marker_moved_to_another_test() -> None:
     old = """@pytest.mark.skip(reason='broken')
 def test_one():
@@ -539,6 +553,22 @@ def test_regular_snapshot_assertion_is_not_regeneration() -> None:
         "def test_record():\n    save(record, update=True)\n",
     )
     assert "TS006" not in ids(unrelated)
+
+
+def test_snapshot_blank_line_omits_empty_evidence_from_action_report() -> None:
+    result = audit("first\n", "first\n\nlast\n", path="tests/page.snap")
+    [finding] = result.findings
+    assert (finding.rule_id, finding.line) == ("TS006", 2)
+    assert "evidence" not in finding.to_dict()
+
+
+def test_snapshot_removal_is_reported_once_at_the_surviving_line() -> None:
+    old = "first\nremoved\nalso removed\nlast\n"
+    new = "first\nlast\n"
+    path = "tests/page.snapshot"
+    [finding] = audit(old, new, path=path).findings
+    assert (finding.rule_id, finding.line, finding.evidence) == ("TS006", 2, "removed")
+    assert audit(old, old, path=path).findings == []
 
 
 def test_disabled_snapshot_update_flag_is_not_reported_as_enabled() -> None:

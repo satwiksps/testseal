@@ -103,6 +103,7 @@ def verify(workspace: Path) -> None:
         exit_code: int = 0,
         event_name: str = "workflow_dispatch",
         event: dict[str, object] | None = None,
+        expected_rule: str = "TS003",
         **inputs: str,
     ) -> dict[str, object]:
         output = workspace / f"{label}.output"
@@ -144,8 +145,9 @@ def verify(workspace: Path) -> None:
         assert values["files-scanned"] == str(report["summary"]["files_scanned"])
         if outcome in {"findings", "threshold-failed"}:
             assert report["summary"]["finding_count"] == 1, report
-            assert report["findings"][0]["rule_id"] == "TS003", report
-            assert "::error" in result.stdout and "TS003" in result.stdout, (
+            assert report["findings"][0]["rule_id"] == expected_rule, report
+            annotation = "::notice" if expected_rule == "TS006" else "::error"
+            assert annotation in result.stdout and expected_rule in result.stdout, (
                 result.stdout
             )
         elif outcome == "clean":
@@ -174,6 +176,11 @@ def verify(workspace: Path) -> None:
     )
     head = git("rev-parse", "HEAD")
     scan("clean", "clean")
+    snapshot = test.with_suffix(".snap")
+    snapshot.write_text("\ncontent\n", encoding="utf-8")
+    report = scan("blank-snapshot-line", "findings", expected_rule="TS006")
+    assert "evidence" not in report["findings"][0], report
+    snapshot.unlink()
     scan(
         "pull-request",
         "findings",

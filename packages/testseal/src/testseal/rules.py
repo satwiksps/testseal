@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import operator
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
@@ -128,6 +129,16 @@ def _tolerance_weakened(
     return after < before if negated else after > before
 
 
+_LITERAL_COMPARISONS = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+}
+
+
 def _is_obviously_true(node: ast.AST) -> bool:
     """Return true only for small, syntactically evident tautologies.
 
@@ -146,19 +157,25 @@ def _is_obviously_true(node: ast.AST) -> bool:
             _is_obviously_true(value) for value in node.values
         )
     if isinstance(node, ast.Compare) and len(node.ops) == len(node.comparators) == 1:
+        right_node = node.comparators[0]
+        # literal_eval cannot evaluate comparisons. Only operate on constants
+        # from the parser, never on names or calls from the scanned source.
+        compare = _LITERAL_COMPARISONS.get(type(node.ops[0]))
+        if (
+            compare is not None
+            and isinstance(node.left, ast.Constant)
+            and isinstance(right_node, ast.Constant)
+        ):
+            try:
+                return compare(node.left.value, right_node.value)
+            except TypeError:
+                return False
         left = _stable_dump(node.left)
-        right = _stable_dump(node.comparators[0])
+        right = _stable_dump(right_node)
         if left == right and isinstance(
             node.ops[0], (ast.Eq, ast.Is, ast.LtE, ast.GtE)
         ):
             return True
-        if isinstance(node.left, ast.Constant) and isinstance(
-            node.comparators[0], ast.Constant
-        ):
-            try:
-                return bool(ast.literal_eval(node))
-            except (ValueError, TypeError):
-                return False
     return False
 
 
@@ -595,26 +612,24 @@ def _pytest_context_assertion_info(node: ast.Call, name: str) -> _AssertionInfo:
     )
 
 
-def _tolerance_anchor(node: ast.Call, parameter: str) -> str:
-    name = _call_name(node.func)
-    arguments: list[str] = []
-    for index, argument in enumerate(node.args):
-        if (
-            parameter == "places"
-            and name.endswith(("assertAlmostEqual", "assertNotAlmostEqual"))
-            and index == 2
-        ):
-            arguments.append("<tolerance>")
-        else:
-            arguments.append(_stable_dump(argument))
-    keywords = [
-        (
-            f"{keyword.arg}="
-            f"{'<tolerance>' if keyword.arg == parameter else _stable_dump(keyword.value)}"
-        )
-        for keyword in node.keywords
+def _tolerance_anchor(node: ast.Call) -> str:
+    """Match calls by their non-tolerance arguments, even if several limits change."""
+
+    almost_equal = _call_name(node.func).endswith(
+        ("assertAlmostEqual", "assertNotAlmostEqual")
+    )
+    arguments = [
+        _stable_dump(argument)
+        for index, argument in enumerate(node.args)
+        if not (almost_equal and index == 2)
     ]
-    return f"{name}|{'|'.join(arguments)}|{'|'.join(keywords)}"
+    keywords = sorted(
+        _stable_dump(keyword)
+        for keyword in node.keywords
+        if keyword.arg not in _TOLERANCE_KEYS
+        and not (almost_equal and keyword.arg == "places")
+    )
+    return "|".join(arguments + keywords)
 
 
 def _mock_target(node: ast.Call) -> str | None:
@@ -781,7 +796,7 @@ class _InventoryVisitor(ast.NodeVisitor):
         if not isinstance(node, ast.Call):
             return name
         relevant: list[str] = []
-        if name in {"pytest.mark.skipif", "unittest.skipIf", "unittest.skipUnless"}:
+        if name in {"unittest.skipIf", "unittest.skipUnless"}:
             if node.args:
                 relevant.append(_stable_dump(node.args[0]))
             relevant.extend(
@@ -789,7 +804,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                 for keyword in node.keywords
                 if keyword.arg not in {"reason"}
             )
-        elif name == "pytest.mark.xfail":
+        elif name in {"pytest.mark.skipif", "pytest.mark.xfail", "pytest.importorskip"}:
             relevant.extend(_stable_dump(argument) for argument in node.args)
             relevant.extend(
                 f"{keyword.arg}={_stable_dump(keyword.value)}"
@@ -797,13 +812,6 @@ class _InventoryVisitor(ast.NodeVisitor):
                 if keyword.arg != "reason"
             )
         elif name == "pytest.mark.skip":
-            relevant.extend(
-                f"{keyword.arg}={_stable_dump(keyword.value)}"
-                for keyword in node.keywords
-                if keyword.arg != "reason"
-            )
-        elif name == "pytest.importorskip":
-            relevant.extend(_stable_dump(argument) for argument in node.args)
             relevant.extend(
                 f"{keyword.arg}={_stable_dump(keyword.value)}"
                 for keyword in node.keywords
@@ -927,7 +935,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                             node.lineno,
                             node.col_offset + 1,
                             _render(node),
-                            _tolerance_anchor(node, keyword.arg),
+                            _tolerance_anchor(node),
                         )
                     )
             elif keyword.arg == "places" and name.endswith(
@@ -944,7 +952,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                             node.lineno,
                             node.col_offset + 1,
                             _render(node),
-                            _tolerance_anchor(node, "places"),
+                            _tolerance_anchor(node),
                         )
                     )
         if (
@@ -964,7 +972,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                         node.lineno,
                         node.col_offset + 1,
                         _render(node),
-                        _tolerance_anchor(node, "places"),
+                        _tolerance_anchor(node),
                     )
                 )
 
@@ -1415,36 +1423,31 @@ class RuleEngine:
     def _tolerance_changes(
         self, change: ChangedFile, old: Inventory, new: Inventory
     ) -> list[Finding]:
-        old_groups: dict[tuple[str, str, str], list[ToleranceRecord]] = defaultdict(
-            list
-        )
-        new_groups: dict[tuple[str, str, str], list[ToleranceRecord]] = defaultdict(
-            list
-        )
-        for record in old.tolerances:
-            old_groups[(record.scope, record.call, record.parameter)].append(record)
-        for record in new.tolerances:
-            new_groups[(record.scope, record.call, record.parameter)].append(record)
+        def group(records: list[ToleranceRecord]):
+            groups: dict[tuple[str, str, str, str], list[ToleranceRecord]] = (
+                defaultdict(list)
+            )
+            for record in records:
+                key = (record.scope, record.call, record.parameter, record.anchor)
+                groups[key].append(record)
+            return groups
 
+        old_groups = group(old.tolerances)
+        new_groups = group(new.tolerances)
         findings: list[Finding] = []
         for key in sorted(set(old_groups) & set(new_groups)):
             before_records = sorted(old_groups[key], key=lambda item: item.line)
             after_records = sorted(new_groups[key], key=lambda item: item.line)
 
-            # First remove tolerances that survived on context lines.  Pairing by
-            # ordinal position alone lets an inserted assertion shift every
-            # subsequent comparison and can both invent and hide widenings.
+            # Cancel unchanged values first, including calls moved within the scope.
             remaining_before = list(before_records)
             remaining_after: list[ToleranceRecord] = []
             for after in after_records:
-                if change.lines and change.is_new_line_changed(after.line):
-                    remaining_after.append(after)
-                    continue
                 match = next(
                     (
                         before
                         for before in remaining_before
-                        if before.anchor == after.anchor and before.value == after.value
+                        if before.value == after.value
                     ),
                     None,
                 )
@@ -1453,20 +1456,15 @@ class RuleEngine:
                 else:
                     remaining_after.append(after)
 
-            available_after = list(remaining_after)
             for before in remaining_before:
-                if not available_after:
+                if not remaining_after:
                     break
                 mapped_line = change.new_line_for_old(before.line)
-                same_anchor = [
-                    after for after in available_after if after.anchor == before.anchor
-                ]
-                candidates = same_anchor or available_after
                 after = min(
-                    candidates,
+                    remaining_after,
                     key=lambda item: abs(item.line - mapped_line),
                 )
-                available_after.remove(after)
+                remaining_after.remove(after)
                 negated = after.call.rsplit(".", 1)[-1] == "assertNotAlmostEqual"
                 widened = _tolerance_weakened(
                     before.value, after.value, after.parameter, negated=negated
@@ -1506,8 +1504,8 @@ class RuleEngine:
         findings: list[Finding] = []
         occurrences: Counter[tuple[str, str, str, str]] = Counter()
         candidates = change.added_lines
-        if snapshot_file and candidates:
-            candidates = candidates[:1]
+        if snapshot_file:
+            candidates = (candidates or change.deleted_lines)[:1]
         else:
             candidates = [line for line in candidates if pattern.search(line.content)]
         for line in candidates:
@@ -1524,13 +1522,15 @@ class RuleEngine:
             finding = self._finding(
                 "TS006",
                 change,
-                line=line.new_line or 1,
+                line=line.new_line or change.new_line_for_old(line.old_line or 1),
                 message=(
-                    "A snapshot artifact was regenerated"
+                    "Snapshot content was removed"
+                    if line.kind == "-"
+                    else "A snapshot artifact was regenerated"
                     if snapshot_file
                     else "Snapshot update/acceptance behavior was enabled"
                 ),
-                evidence=evidence,
+                evidence=evidence or None,
                 fingerprint_context=(
                     f"snapshot\0{before_context}\0{after_context}\0{occurrence}"
                 ),
@@ -1776,7 +1776,8 @@ def coedit_findings(files: Sequence[ChangedFile], config: Config) -> list[Findin
 def deduplicate(findings: Iterable[Finding]) -> list[Finding]:
     unique: dict[tuple[str, str, int, str | None], Finding] = {}
     for finding in findings:
-        key = (finding.rule_id, finding.path, finding.line, finding.evidence)
+        # Distinct changes such as rel and abs can share a line and evidence.
+        key = (finding.rule_id, finding.path, finding.line, finding.fingerprint)
         unique.setdefault(key, finding)
     return sorted(
         unique.values(),

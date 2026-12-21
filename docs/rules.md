@@ -102,6 +102,8 @@ location or test scope, or given a different condition.
 `pytest.xfail`; `self.skipTest`; and unittest `skip`, `skipIf`, `skipUnless`, and
 `expectedFailure`. `import pytest as ...`, `from pytest import mark as ...`, and
 directly imported pytest `skip` / `xfail` aliases are resolved.
+For `pytest.mark.skipif`, each positional argument is a condition. For
+`unittest.skipIf` and `unittest.skipUnless`, the second argument is a reason.
 
 **Intentional non-findings:** changing only a `reason` while preserving the
 marker, condition, scope, and placement is treated as documentation, not a new
@@ -124,6 +126,8 @@ predicate forms are canonicalized: for example,
 `assertEqual(actual, expected)` to `assertTrue(actual == expected)` is not a
 finding. Replacements such as equality to truthiness, type checking to
 truthiness, `assertEqual(value, value)`, or `assertFalse(False)` are findings.
+Simple comparisons between literals, such as `assert 1 < 2`, also count as
+tautologies when the comparison is always true.
 
 **Intentional non-findings:** strengthening an assertion, changing an expected
 value, or changing between equally precise predicates is not classified as
@@ -149,7 +153,8 @@ keyword arguments; `places` is also recognized as the third positional argument
 of `assertAlmostEqual` and `assertNotAlmostEqual`. Calls are paired using their
 scope, callable, non-tolerance arguments, and diff location. Unchanged
 tolerances are removed before pairing so an inserted assertion does not shift
-the comparison set.
+the comparison set. Git-backed scans keep calls with different non-tolerance
+arguments separate. If both `abs` and `rel` widen, each gets its own finding.
 
 **Intentional non-findings:** unchanged or tighter tolerances, newly inserted
 approximate assertions, and symbolic values such as `DEFAULT_TOLERANCE` are not
@@ -192,8 +197,9 @@ assignments such as `snapshot_update = False` are not described as enabling
 updates.
 
 **Intentional non-findings:** ordinary snapshot assertions and disabled update
-flags are ignored. Artifact findings are emitted once per changed snapshot file,
-not once per changed line.
+flags are ignored. A snapshot with added or removed lines produces one artifact
+finding, even when the change only removes lines. A blank first changed line
+has no evidence field in the JSON report.
 
 **Limits:** this low-confidence rule uses conservative line patterns rather than
 framework-specific configuration parsers. It can match text in comments or

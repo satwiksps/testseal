@@ -207,6 +207,24 @@ def test_parser_accepts_git_format_patch_signature() -> None:
     assert [line.content for line in change.added_lines] == ["new"]
 
 
+@pytest.mark.parametrize(
+    "metadata,added,deleted",
+    [
+        ("new file mode 100644", True, False),
+        ("deleted file mode 100644", False, True),
+        ("old mode 100644\nnew mode 100755", False, False),
+    ],
+)
+def test_space_named_paths_without_hunks(
+    metadata: str, added: bool, deleted: bool
+) -> None:
+    path = "notes b/empty file.txt"
+    [change] = parse_unified_diff(f"diff --git a/{path} b/{path}\n{metadata}\n")
+    assert change.old_path == (None if added else path)
+    assert change.new_path == (None if deleted else path)
+    assert change.lines == []
+
+
 @pytest.mark.parametrize("kind", ["rename", "copy"])
 def test_parser_uses_exact_extended_paths_for_space_named_files(kind: str) -> None:
     patch = (

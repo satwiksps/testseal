@@ -26,11 +26,14 @@ python -m pip install pre-commit
 pre-commit install
 ```
 
-The next commit runs:
+On the next commit, pre-commit runs the installed module in its Python environment.
 
 ```bash
-testseal scan --staged
+python -I -m testseal scan --staged
 ```
+
+This avoids a separate console launcher on Windows. Isolated mode keeps the
+checkout and `PYTHONPATH` out of the module search path.
 
 The hook uses `pass_filenames: false` because TestSeal needs one coherent Git
 diff rather than a separate invocation per file.

@@ -59,7 +59,14 @@ describe('NodeCommandRunner', () => {
     const runner = new NodeCommandRunner();
     const missing = `definitely-missing-testseal-command-${process.pid}`;
 
-    await expect(runner.run(missing, [])).rejects.toThrow(CommandError);
-    await expect(runner.run(missing, [])).rejects.toThrow(`Unable to start '${missing}'`);
+    // Keep the real executable lookup independent of the host's PATH length.
+    vi.stubEnv('PATH', dirname(process.execPath));
+    try {
+      const launch = runner.run(missing, []);
+      await expect(launch).rejects.toThrow(CommandError);
+      await expect(launch).rejects.toThrow(`Unable to start '${missing}'`);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
