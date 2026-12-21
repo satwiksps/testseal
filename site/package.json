@@ -26,7 +26,7 @@
     "verify": "npm run lint && npm run typecheck && npm test && npm run build && npm run test:runtime"
   },
   "dependencies": {
-    "next": "16.4.5",
+    "next": "16.5.3",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
